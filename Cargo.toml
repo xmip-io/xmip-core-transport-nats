@@ -3,7 +3,7 @@ name = "xmip-core-transport-nats"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-nats"
+repository = "https://github.com/xmip-io/xmip-core-transport-nats"
 description = "NATS transport: one PUB is one Stream, the subject beside it; a Location subscribes or publishes through a server, or accepts clients directly. Core NATS, at-most-once. A xmip-core-transport technology."
 publish.workspace = true
 
