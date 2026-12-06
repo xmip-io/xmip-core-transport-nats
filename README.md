@@ -1,24 +1,52 @@
 # xmip-core-transport-nats
 
-NATS transport: one PUB is one Stream, the subject beside it; a Location subscribes or publishes through a server, or accepts clients directly. Core NATS, at-most-once. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
+NATS transport: a server in the middle, subjects with wildcards, and a text protocol a person can read, over TCP (Transmission Control Protocol) on port 4222. One PUB is one Stream, the subject beside it: `nats://server/subject?sid=1`. A Receive Location subscribes to a subject through a server and takes what it delivers; a Send Location publishes. `Session`, one client's worth of server, is the far end the tests and the System Tests stand up; no Location accepts clients itself. This is core NATS, at-most-once; durable streams and consumers are [xmip-core-transport-nats-jetstream](https://github.com/xmip-io/xmip-core-transport-nats-jetstream)'s, over this crate's `Client`. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
-A Send Location publishes on a client connected once per server and kept (`transport::Pool`), and flushes: the PONG says the server has the message. `Client` is the one NATS client in the estate, the CONNECT written as JSON by `serde_json`; `nats-jetstream` speaks its API over it. Until 2026-09-27 every publish connected.
+## Publishing and subscribing
 
-A Receive Location subscribes once: its first receive connects and subscribes, and the subscription stays attached between receives, so what the server delivers meanwhile waits in the socket for the next; each receive takes what came until the server is quiet for the timeout (`transport::pool::delivered`). A subscription the server closed is replaced. Until 2026-09-28 every receive connected and subscribed anew, and nothing delivered between two receives reached either.
+A Send Location publishes to the subject its `subject` setting names, on the
+server its address names: it sends to the empty target
+(`Configured::own_target`, `transport::destination::OWN`), which
+`transport::destination::on_server` reads as that subject. A target naming
+another still wins, `orders.cancel` or `nats://host:4222/orders.cancel`
+(ADR-0064, amendment 2026-11-10). It publishes on a client connected once per
+server and kept (`transport::Pool`), and flushes: the PONG says the server has
+the message. `Client` is the one NATS client in the estate, its CONNECT
+written as JSON (JavaScript Object Notation) by `serde_json`.
 
-**Acceptance is at-most-once here.** Core NATS has no acknowledgement: the server sends a message once to whoever is subscribed and keeps nothing to send again, so a message is gone from the server as it arrives, and a crash before the runtime has it durably loses it. Every arrival says so (`Acknowledgement::at_most_once`, `client::AT_MOST_ONCE`) and nothing waits for the receive cycle's verdict. A Location that needs at-least-once uses `nats-jetstream`.
+A Receive Location's first receive connects and subscribes, and keeps the
+subscription attached between receives: a message the server delivers in
+between waits in the socket. Each receive takes what came until the server is
+quiet for the timeout (`transport::pool::delivered`), and a subscription the
+server closed is replaced.
 
-A send target is read by `net::Target` in [xmip-core-library-net](https://github.com/xmip-io/xmip-core-library-net), the one reading of a URI every technology calls: scheme, authority, path and decoded query. Until 2026-09-28 it was read through the transport capability's `socket::target`, which split it on its first slash and left the query in the path.
+## Acknowledgement
 
-A Send Location publishes to the subject its `subject` setting names, on the server its address names: it sends to the empty target (`Configured::own_target`, `transport::destination::OWN`), which `transport::destination::on_server` reads as that subject. A target naming another still wins — `orders.cancel`, or `nats://host:4222/orders.cancel` (ADR-0064, amendment 2026-11-10).
+**Acceptance is at-most-once here.** Core NATS has no acknowledgement: the server sends a message once to whoever is subscribed and keeps nothing to send again, so a message is gone from the server as it arrives, and a crash before the runtime has it durably loses it. Every arrival says so (`Acknowledgement::at_most_once`, `client::AT_MOST_ONCE`) and nothing waits for the receive cycle's verdict. A Location that needs at-least-once uses nats-jetstream.
 
 ## The deduplication key
 
-Core NATS has no identifier a server deduplicates by, and a send here carries no key (the key `Transport::send_from` is handed, `Outgoing::key`, goes nowhere). What `nats-jetstream` needs for its `Nats-Msg-Id` is here since 2026-10-04: `wire::Line::HPub`, a PUB with headers, written and read, and `Client::connect_with_headers`, which says `headers` in CONNECT; `Client::connect` does not, so a subscriber is delivered messages without them.
+Core NATS has no identifier a server deduplicates by, and a send here carries no key (the key `Transport::send_from` is handed, `Outgoing::key`, goes nowhere). What nats-jetstream needs for its `Nats-Msg-Id` is here: `wire::Line::HPub`, a PUB with headers, written and read, and `Client::connect_with_headers`, which says `headers` in CONNECT; `Client::connect` does not, so a subscriber is delivered messages without them.
+
+## Security
+
+- **The wire.** Clear on receive and on send: the crate links no TLS
+  (Transport Layer Security).
+- **What it presents.** Nothing: CONNECT names no user, token or key, only
+  the Location's `name`, so a NATS Location naming a secret is refused as its
+  node starts.
+- **Not spoken yet.** TLS, and a token, a user's password or an NKey in
+  CONNECT: a server that demands one refuses Xmip (open problem 278).
 
 ## The declaration
 
-What a Location of this technology is configured with is two `const`s in its `declaration` module, `src/declaration.rs`, beside the code, which `Configured` reads (ADR-0064, amendment 2026-11-26): `declaration::SETTINGS`, `subject`, `name` and `timeout`, and `SCHEMES`, `nats`. `name` is `declaration::NAME`, which `nats-jetstream` declares from too, and its default, `declaration::DEFAULT_NAME`, is what a client presents unless told otherwise. Built with its `declaration` feature alone (`--no-default-features --features declaration`), the crate is those and nothing more: its code and every crate the code is built on — `serde_json` among them — are behind the default feature. So the library the surfaces load carries it without the code, through the gathering crate xmip-core-declaration (open problem 48), and the language server and the desktop suggest and check a NATS Location's settings though no node in their process loaded the technology. `test/Declaration.Test.ps1` in the estate holds that the declaration builds nothing the transport capability does not.
+`src/declaration.rs` declares the settings and the scheme `nats`, which `Configured` reads; the crate builds with its `declaration` feature alone, as the capability's guide says: [The declaration](https://github.com/xmip-io/xmip-core-transport/blob/main/doc/adding-a-transport.md#the-declaration). `name` is `declaration::NAME`, which nats-jetstream declares from too, and its default, `declaration::DEFAULT_NAME`, is what a client presents unless told otherwise.
+
+| setting | side | default | what it sets |
+| --- | --- | --- | --- |
+| `subject` | both | required | the subject subscribed to; a send's when its target names none |
+| `name` | both | `xmip` | the name presented to the server in CONNECT |
+| `timeout` | both | optional | the wait on a peer stopped mid-line, and on a quiet server |
 
 ## Verification
 

@@ -3,18 +3,17 @@
 //! Streams that arrive as NATS messages. One PUB is one Stream, the subject
 //! kept beside it.
 //!
-//! NATS is the cloud-native bus: a server in the middle, subjects with
+//! NATS is a lightweight message bus: a server in the middle, subjects with
 //! wildcards, a text protocol a person can read, over TCP on port 4222. A
 //! Receive Location connects to the server, subscribes to a subject and takes
-//! what the server delivers; a Send Location connects and publishes. Either
-//! may instead accept clients directly through [`Session`], which is one
-//! client's worth of server — the shape a service that publishes straight to
-//! Xmip needs, and no more.
+//! what the server delivers; a Send Location connects and publishes.
+//! [`Session`] is one client's worth of server, the far end a test stands
+//! up (ADR-0051); no Location accepts clients through it.
 //!
 //! What is here is core NATS: at-most-once, no acknowledgement, which is
 //! what the protocol is. Durable streams and consumers are `JetStream` and live
-//! in `xmip-core-transport-nats-jetstream`, over this. TLS is the transport
-//! capability's, per ADR-0033.
+//! in `xmip-core-transport-nats-jetstream`, over this. No TLS is spoken yet:
+//! this crate links no `xmip-core-library-tls` (ADR-0033; open problem 278).
 //!
 //! The origin URI carries what the line knew: `nats://server/subject?sid=1`.
 //!
