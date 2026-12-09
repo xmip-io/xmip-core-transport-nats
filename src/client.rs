@@ -2,15 +2,15 @@
 //! the estate. `JetStream` (`xmip-core-transport-nats-jetstream`) speaks its
 //! API over this one, with the lines it writes and reads.
 
-use std::io::{BufReader, Write};
+use std::io::BufReader;
 use std::net::TcpStream;
 use std::time::Duration;
 
-use transport::error::{Result, classify, protocol_error};
+use transport::error::{Result, protocol_error};
 use transport::pool::{Pooled, alive};
 use transport::{Acknowledgement, Arrived, Headers, socket};
 
-use crate::wire::{Line, encode, read};
+use crate::wire::{self, Line, read};
 
 /// Why a core NATS message is acknowledged at most once: what every
 /// arrival [`Client::next_message`] hands back says, and the README.
@@ -19,6 +19,7 @@ pub const AT_MOST_ONCE: &str = "core NATS has no acknowledgement: the server sen
 
 /// One connected client: publishes, subscribes, takes what the server
 /// sends. Kept between sends while the server keeps it open.
+#[derive(Debug)]
 pub struct Client {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
@@ -208,12 +209,7 @@ impl Client {
     /// # Errors
     /// Where the server went away.
     pub fn write(&mut self, line: &Line) -> Result<()> {
-        self.writer
-            .write_all(&encode(line))
-            .map_err(|e| classify("writing a protocol line", &e))?;
-        self.writer
-            .flush()
-            .map_err(|e| classify("flushing a protocol line", &e))
+        wire::write(&mut self.writer, line)
     }
 }
 

@@ -58,7 +58,7 @@ pub use wire::Line;
 use xcore::settings::{Read, Settings};
 
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct NatsTransport {
     server: String,
     subject: String,
@@ -468,8 +468,7 @@ mod tests {
         let error = NatsTransport::new(address, "t")
             .timing_out_after(secs(2))
             .connect()
-            .err()
-            .expect("refused");
+            .expect_err("refused");
         assert!(!error.retryable);
         assert!(NatsTransport::new("127.0.0.1:0", "t").claims().is_none());
     }

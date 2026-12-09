@@ -11,7 +11,7 @@
 //! Its header block is `NATS/1.0`, then `Name: value` lines, then a blank
 //! line, and its two lengths are the block's and the block's and payload's.
 
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 
 use net::ceiling;
 use transport::error::{Result, classify, protocol_error};
@@ -151,6 +151,20 @@ pub fn encode(line: &Line) -> Vec<u8> {
         Line::Err(message) => out.extend_from_slice(format!("-ERR '{message}'\r\n").as_bytes()),
     }
     out
+}
+
+/// Write `line` to `writer` and flush it: the one way a client and a
+/// session put a line on the wire.
+///
+/// # Errors
+/// Where the peer went away.
+pub fn write(writer: &mut impl Write, line: &Line) -> Result<()> {
+    writer
+        .write_all(&encode(line))
+        .map_err(|e| classify("writing a protocol line", &e))?;
+    writer
+        .flush()
+        .map_err(|e| classify("flushing a protocol line", &e))
 }
 
 /// Read one line and its payload, or `None` when the peer closed between
@@ -333,10 +347,8 @@ fn payload(reader: &mut impl BufRead, length: &str) -> Result<Vec<u8>> {
         .parse()
         .map_err(|_| protocol_error(format!("{length:?} is not a payload length")))?;
     ceiling::within(length, net::MAX_BODY, "Xmip reads in one payload")?;
-    let mut bytes = vec![0u8; length + 2];
-    reader
-        .read_exact(&mut bytes)
-        .map_err(|e| classify("reading a payload", &e))?;
+    // Held as it arrives, never to the length claimed before it.
+    let mut bytes = net::read::exact(reader, length + 2, "a payload")?;
     if !bytes.ends_with(b"\r\n") {
         return Err(protocol_error("a payload not followed by CRLF"));
     }
