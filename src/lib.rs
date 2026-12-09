@@ -258,10 +258,9 @@ mod tests {
 
     #[test]
     fn nats_declares_its_settings_and_reads_through_them() {
-        use xcore::settings::Given;
-        assert_eq!(NatsTransport::SETTINGS.problems(), Vec::<String>::new());
-        let text = |name: &str, value: &str| (name.to_string(), Given::Text(value.to_string()));
-        let given = [text("subject", "orders.*"), text("timeout", "2s")];
+        use xcore::settings::given;
+        NatsTransport::SETTINGS.assert_sound();
+        let given = [given("subject", "orders.*"), given("timeout", "2s")];
         let built = NatsTransport::open("bus:4222", Applies::Receive, &given).expect("built");
         assert_eq!(built.server, "bus:4222");
         assert_eq!(built.subject, "orders.*");
@@ -303,13 +302,12 @@ mod tests {
 
     #[test]
     fn a_send_location_publishes_to_its_subject_and_a_target_naming_another_wins() {
-        use xcore::settings::Given;
+        use xcore::settings::given;
         let far_end = NatsTransport::new("127.0.0.1:0", "probe").timing_out_after(secs(2));
         let (listener, address) = far_end.bind().expect("binding");
         let location = format!("nats://{address}");
         let sender = std::thread::spawn(move || {
-            let text = |name: &str, value: &str| (name.to_string(), Given::Text(value.to_string()));
-            let given = [text("subject", "orders.new"), text("timeout", "2s")];
+            let given = [given("subject", "orders.new"), given("timeout", "2s")];
             let near = NatsTransport::open(&location, Applies::Send, &given)?;
             near.send(NatsTransport::own_target(&location), b"own")?;
             near.send("orders.cancel", b"other")
