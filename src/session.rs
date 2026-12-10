@@ -6,6 +6,7 @@
 //! to its one client under the sid the client chose. A Location that needs
 //! fan-out or `JetStream` talks to a server through [`crate::Client`].
 
+use std::borrow::Cow;
 use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
@@ -52,13 +53,12 @@ impl Session {
         };
         write(
             &mut session.writer,
-            &Line::Info(
-                r#"{"server_id":"xmip","version":"0.1.0","headers":false,"max_payload":1048576}"#
-                    .to_string(),
-            ),
+            &Line::Info(Cow::Borrowed(
+                r#"{"server_id":"xmip","version":"0.1.0","headers":false,"max_payload":1048576}"#,
+            )),
         )?;
         match read(&mut session.reader)? {
-            Some(Line::Connect(connect)) => session.connect = connect,
+            Some(Line::Connect(connect)) => session.connect = connect.into_owned(),
             _ => {
                 return Err(protocol_error(
                     "the client did not answer INFO with CONNECT",
@@ -107,9 +107,13 @@ impl Session {
                     subject, payload, ..
                 }) => {
                     let origin = format!("nats://{}/{subject}", self.peer);
+                    let payload = payload.into_owned();
                     return Ok(Some(Event::Published(Taken::new(origin, payload))));
                 }
                 Some(Line::Sub { subject, sid, .. }) => {
+                    let (subject, sid) = (subject.into_owned(), sid.into_owned());
+                    // Two owners: the session keeps the subscription, the
+                    // event reports it.
                     self.subscribed.push((subject.clone(), sid.clone()));
                     return Ok(Some(Event::Subscribed { subject, sid }));
                 }
@@ -150,14 +154,14 @@ impl Session {
             .iter()
             .find(|(s, _)| s == subject)
             .or_else(|| self.subscribed.first())
-            .map_or_else(|| "1".to_string(), |(_, sid)| sid.clone());
+            .map_or("1", |(_, sid)| sid.as_str());
         write(
             &mut self.writer,
             &Line::Msg {
-                subject: subject.to_string(),
-                sid,
+                subject: Cow::Borrowed(subject),
+                sid: Cow::Borrowed(sid),
                 reply: None,
-                payload: payload.to_vec(),
+                payload: Cow::Borrowed(payload),
             },
         )
     }
@@ -170,8 +174,11 @@ impl Session {
 ///
 /// # Errors
 /// Always: the refusal, or where the client went away first.
-pub fn refuse<T>(writer: &mut TcpStream, line: &Line) -> Result<T> {
-    write(writer, &Line::Err("Unknown Protocol Operation".to_string()))?;
+pub fn refuse<T>(writer: &mut TcpStream, line: &Line<'_>) -> Result<T> {
+    write(
+        writer,
+        &Line::Err(Cow::Borrowed("Unknown Protocol Operation")),
+    )?;
     socket::finish(writer)?;
     Err(protocol_error(format!("{line:?} from a client")))
 }

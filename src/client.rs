@@ -2,6 +2,7 @@
 //! the estate. `JetStream` (`xmip-core-transport-nats-jetstream`) speaks its
 //! API over this one, with the lines it writes and reads.
 
+use std::borrow::Cow;
 use std::io::BufReader;
 use std::net::TcpStream;
 use std::time::Duration;
@@ -63,7 +64,7 @@ impl Client {
             next_sid: 0,
         };
         match read(&mut client.reader)? {
-            Some(Line::Info(info)) => client.info = info,
+            Some(Line::Info(info)) => client.info = info.into_owned(),
             _ => return Err(protocol_error("the server did not open with INFO")),
         }
         let connect = serde_json::json!({
@@ -74,7 +75,7 @@ impl Client {
             "lang": "rust",
             "version": "0.1.0",
         });
-        client.write(&Line::Connect(connect.to_string()))?;
+        client.write(&Line::Connect(Cow::Owned(connect.to_string())))?;
         Ok(client)
     }
 
@@ -102,9 +103,9 @@ impl Client {
     /// Where the server went away.
     pub fn publish(&mut self, subject: &str, payload: &[u8]) -> Result<()> {
         self.write(&Line::Pub {
-            subject: subject.to_string(),
+            subject: Cow::Borrowed(subject),
             reply: None,
-            payload: payload.to_vec(),
+            payload: Cow::Borrowed(payload),
         })
     }
 
@@ -113,12 +114,12 @@ impl Client {
     /// # Errors
     /// Where the server went away.
     pub fn subscribe(&mut self, subject: &str) -> Result<String> {
-        self.next_sid += 1;
+        self.next_sid = self.next_sid.wrapping_add(1);
         let sid = self.next_sid.to_string();
         self.write(&Line::Sub {
-            subject: subject.to_string(),
+            subject: Cow::Borrowed(subject),
             queue: None,
-            sid: sid.clone(),
+            sid: Cow::Borrowed(&sid),
         })?;
         Ok(sid)
     }
@@ -157,7 +158,7 @@ impl Client {
                     return Ok(Some(
                         Arrived::whole(
                             format!("nats://{}/{subject}?sid={sid}", self.server),
-                            payload,
+                            payload.into_owned(),
                             Acknowledgement::at_most_once(AT_MOST_ONCE),
                         )
                         .detected(),
@@ -175,7 +176,7 @@ impl Client {
                     return Ok(Some(
                         Arrived::whole(
                             format!("nats://{}/{subject}?sid={sid}", self.server),
-                            payload,
+                            payload.into_owned(),
                             Acknowledgement::at_most_once(AT_MOST_ONCE),
                         )
                         .detected()
@@ -194,7 +195,7 @@ impl Client {
     /// # Errors
     /// Where the connection broke, nothing arrived before the timeout, or the
     /// server reported an error.
-    pub fn next_line(&mut self) -> Result<Option<Line>> {
+    pub fn next_line(&mut self) -> Result<Option<Line<'static>>> {
         loop {
             match read(&mut self.reader)? {
                 Some(Line::Ping) => self.write(&Line::Pong)?,
@@ -208,7 +209,7 @@ impl Client {
     ///
     /// # Errors
     /// Where the server went away.
-    pub fn write(&mut self, line: &Line) -> Result<()> {
+    pub fn write(&mut self, line: &Line<'_>) -> Result<()> {
         wire::write(&mut self.writer, line)
     }
 }

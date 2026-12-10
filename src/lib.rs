@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive as NATS messages. One PUB is one Stream, the subject
 //! kept beside it.
@@ -297,7 +301,7 @@ mod tests {
         let second = session.next_publish().expect("second").expect("one");
         assert!(second.origin_uri.ends_with("/orders.cancel"));
         assert_eq!(second.bytes, [] as [u8; 0]);
-        assert!(session.next_publish().expect("closed").is_none());
+        assert_matches!(session.next_publish(), Ok(None), "closed");
         sender.join().expect("thread").expect("sending");
     }
 
@@ -327,7 +331,7 @@ mod tests {
             "{}",
             other.origin_uri
         );
-        assert!(session.next_publish().expect("closed").is_none());
+        assert_matches!(session.next_publish(), Ok(None), "closed");
         sender.join().expect("thread").expect("sending");
     }
 
@@ -480,8 +484,8 @@ mod tests {
         assert_eq!(arrived.bytes, b"pub\r\nlished");
         assert!(arrived.origin_uri.starts_with("nats://127.0.0.1:"));
         assert!(arrived.origin_uri.ends_with("/probe"));
-        assert!(loopback.ceiling().is_none());
-        assert!(loopback.refuses(b"anything").is_none());
+        assert_matches!(loopback.ceiling(), None);
+        assert_matches!(loopback.refuses(b"anything"), None);
     }
 
     #[test]
