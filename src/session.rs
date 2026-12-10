@@ -6,15 +6,16 @@
 //! to its one client under the sid the client chose. A Location that needs
 //! fan-out or `JetStream` talks to a server through [`crate::Client`].
 
-use std::io::{BufReader, Write};
+use std::borrow::Cow;
+use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
 use transport::Taken;
-use transport::error::{Result, classify, protocol_error};
+use transport::error::{Result, protocol_error};
 use transport::socket;
 
-use crate::wire::{Line, encode, read};
+use crate::wire::{Line, read, write};
 
 /// What a client did, as [`Session::next_event`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum Event {
     Subscribed { subject: String, sid: String },
 }
 
+#[derive(Debug)]
 pub struct Session {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
@@ -49,12 +51,14 @@ impl Session {
             connect: String::new(),
             subscribed: Vec::new(),
         };
-        session.write(&Line::Info(
-            r#"{"server_id":"xmip","version":"0.1.0","headers":false,"max_payload":1048576}"#
-                .to_string(),
-        ))?;
+        write(
+            &mut session.writer,
+            &Line::Info(Cow::Borrowed(
+                r#"{"server_id":"xmip","version":"0.1.0","headers":false,"max_payload":1048576}"#,
+            )),
+        )?;
         match read(&mut session.reader)? {
-            Some(Line::Connect(connect)) => session.connect = connect,
+            Some(Line::Connect(connect)) => session.connect = connect.into_owned(),
             _ => {
                 return Err(protocol_error(
                     "the client did not answer INFO with CONNECT",
@@ -103,23 +107,21 @@ impl Session {
                     subject, payload, ..
                 }) => {
                     let origin = format!("nats://{}/{subject}", self.peer);
+                    let payload = payload.into_owned();
                     return Ok(Some(Event::Published(Taken::new(origin, payload))));
                 }
                 Some(Line::Sub { subject, sid, .. }) => {
+                    let (subject, sid) = (subject.into_owned(), sid.into_owned());
+                    // Two owners: the session keeps the subscription, the
+                    // event reports it.
                     self.subscribed.push((subject.clone(), sid.clone()));
                     return Ok(Some(Event::Subscribed { subject, sid }));
                 }
                 Some(Line::Unsub { sid }) => self.subscribed.retain(|(_, s)| *s != sid),
-                Some(Line::Ping) => self.write(&Line::Pong)?,
+                Some(Line::Ping) => write(&mut self.writer, &Line::Pong)?,
                 Some(Line::Pong | Line::Connect(_)) => {}
                 None => return Ok(None),
-                Some(other) => {
-                    // A client pipelines: what it sent after this is
-                    // unread, and a bare drop would reset the -ERR away.
-                    self.write(&Line::Err("Unknown Protocol Operation".to_string()))?;
-                    socket::finish(&self.writer)?;
-                    return Err(protocol_error(format!("{other:?} from a client")));
-                }
+                Some(other) => return refuse(&mut self.writer, &other),
             }
         }
     }
@@ -134,7 +136,7 @@ impl Session {
     pub fn answer_flush(&mut self) -> Result<()> {
         loop {
             match read(&mut self.reader)? {
-                Some(Line::Ping) => return self.write(&Line::Pong),
+                Some(Line::Ping) => return write(&mut self.writer, &Line::Pong),
                 Some(_) => {}
                 None => return Err(protocol_error("the client closed without flushing")),
             }
@@ -152,21 +154,31 @@ impl Session {
             .iter()
             .find(|(s, _)| s == subject)
             .or_else(|| self.subscribed.first())
-            .map_or_else(|| "1".to_string(), |(_, sid)| sid.clone());
-        self.write(&Line::Msg {
-            subject: subject.to_string(),
-            sid,
-            reply: None,
-            payload: payload.to_vec(),
-        })
+            .map_or("1", |(_, sid)| sid.as_str());
+        write(
+            &mut self.writer,
+            &Line::Msg {
+                subject: Cow::Borrowed(subject),
+                sid: Cow::Borrowed(sid),
+                reply: None,
+                payload: Cow::Borrowed(payload),
+            },
+        )
     }
+}
 
-    fn write(&mut self, line: &Line) -> Result<()> {
-        self.writer
-            .write_all(&encode(line))
-            .map_err(|e| classify("writing a protocol line", &e))?;
-        self.writer
-            .flush()
-            .map_err(|e| classify("flushing a protocol line", &e))
-    }
+/// Refuse `line`, which only a server sends: `-ERR` to the client, the
+/// connection finished, and the error that says what came. A client
+/// pipelines: what it sent after `line` is unread, and a bare drop would
+/// reset the `-ERR` away.
+///
+/// # Errors
+/// Always: the refusal, or where the client went away first.
+pub fn refuse<T>(writer: &mut TcpStream, line: &Line<'_>) -> Result<T> {
+    write(
+        writer,
+        &Line::Err(Cow::Borrowed("Unknown Protocol Operation")),
+    )?;
+    socket::finish(writer)?;
+    Err(protocol_error(format!("{line:?} from a client")))
 }
